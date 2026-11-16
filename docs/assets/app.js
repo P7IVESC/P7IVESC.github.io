@@ -873,6 +873,58 @@
       .catch(function () {});
   }
 
+  /* 评论：Gmeek 用 utterances。它插入的 iframe 是 position:absolute + height:100% + loading=lazy，
+     而 .utterances 容器没有高度 —— 容器高度 0 → iframe 被判「不在视口」→ 永不加载 →
+     也就永远发不出 resize 消息 → 按钮一直停在 loading。这里把死锁拆掉：
+     先给容器一个初始高度把它顶进视口，再接管 resize 消息同步真实高度。 */
+  function initComments() {
+    var cm = document.getElementById("comments");
+    var btn = document.getElementById("cmButton");
+    if (!cm || !btn) return;
+
+    var settled = false;
+    var seed = 480;
+
+    function box() { return cm.querySelector(".utterances"); }
+    function frame() { return cm.querySelector("iframe"); }
+
+    /* 只给 iframe 撑高度：容器保持 0 高度，按钮才不会被 iFrameLoading 误判成「已加载」 */
+    function boost() {
+      var f = frame();
+      if (!f || f.style.height) return;
+      f.removeAttribute("loading");
+      f.style.height = seed + "px";
+    }
+
+    btn.addEventListener("click", function () {
+      if (frame()) cm.innerHTML = "";        /* 重试时先清掉上一次的半成品 */
+      var n = 0;
+      var iv = setInterval(function () {
+        boost();
+        if (settled || ++n > 80) clearInterval(iv);
+      }, 100);
+      setTimeout(function () {
+        if (settled) return;
+        btn.disabled = false;
+        btn.textContent = "评论没加载出来，点此重试";
+      }, 12000);
+    });
+
+    window.addEventListener("message", function (e) {
+      if (e.origin !== "https://utteranc.es") return;
+      var d = e.data;
+      if (typeof d === "string") {
+        try { d = JSON.parse(d); } catch (err) { return; }
+      }
+      if (!d || d.type !== "resize" || !d.height) return;
+      var b = box(), f = frame();
+      if (b) b.style.height = d.height + "px";
+      if (f) f.style.height = d.height + "px";
+      settled = true;
+      btn.style.display = "none";
+    });
+  }
+
   function esc(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;")
@@ -882,7 +934,11 @@
   }
 
   /* 放在最后：确保上面的常量（缓存等）都已初始化 */
-  if (hasPost) initPost();
-  else initList();
+  if (hasPost) {
+    initPost();
+    initComments();
+  } else {
+    initList();
+  }
   initHeaderEntry();
 })();
